@@ -27,6 +27,31 @@ fn is_running_as_root() -> bool {
         .unwrap_or(false)
 }
 
+/// Writes a file readable only by its owner: VPN configs contain private keys.
+/// Goes through a temporary file in the same directory, so the target is replaced atomically
+/// and never exists with wider permissions.
+pub(crate) fn write_private_file(path: &std::path::Path, content: &str) -> Result<()> {
+    use std::io::Write;
+    use std::os::unix::fs::OpenOptionsExt;
+
+    let mut tmp_name = path.file_name().unwrap_or_default().to_os_string();
+    tmp_name.push(".tmp");
+    let tmp_path = path.with_file_name(tmp_name);
+    let _ = std::fs::remove_file(&tmp_path); // Left over from an interrupted save
+
+    let result = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(&tmp_path)
+        .and_then(|mut file| file.write_all(content.as_bytes()))
+        .and_then(|_| std::fs::rename(&tmp_path, path));
+    if result.is_err() {
+        let _ = std::fs::remove_file(&tmp_path);
+    }
+    result
+}
+
 pub struct App {
     pub should_quit: bool,
     pub quit_pending: bool,
@@ -605,28 +630,7 @@ impl App {
         let full_path = std::path::Path::new(&base_path).join(filename);
         let path_str = full_path.to_string_lossy().to_string();
 
-        let password = match crate::engine::runner::SudoRunner::get_password() {
-            Some(p) => p,
-            None => {
-                self.status_message = Some("Sudo password required to save config.".to_string());
-                self.sudo_prompt.is_active = true;
-                return Ok(());
-            }
-        };
-
-        // Write content to a temp file first
-        let tmp_path = format!("/tmp/tuneli_new_config.{}", extension);
-        if let Err(e) = tokio::fs::write(&tmp_path, content).await {
-             self.status_message = Some(format!("Failed to write temp file: {}", e));
-             return Ok(());
-        }
-
-        // Use sudo mv to move it to the final location
-        let mv_res = crate::engine::runner::SudoRunner::run_with_sudo(
-            &password, "mv", &[&tmp_path, &path_str]
-        ).await;
-
-        match mv_res {
+        match write_private_file(&full_path, content) {
             Ok(_) => {
                 self.status_message = Some(format!("Saved config to {}", path_str));
                 self.show_add_config_modal = false;

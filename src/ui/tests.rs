@@ -220,3 +220,22 @@ async fn test_trim_logs_keeps_newest_lines() {
     app.trim_logs(); // No-op at the limit
     assert_eq!(app.log_lines.len(), MAX_LOG_LINES);
 }
+
+#[test]
+fn test_write_private_file_is_owner_only() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let dir = std::env::temp_dir().join(format!("tuneli-tui-test-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("wg0.conf");
+
+    // Replacing an existing world-readable profile must tighten it too
+    std::fs::write(&path, "old").unwrap();
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644)).unwrap();
+    crate::ui::app::write_private_file(&path, "new").unwrap();
+
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), "new");
+    assert_eq!(std::fs::metadata(&path).unwrap().permissions().mode() & 0o777, 0o600);
+    assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);
+    std::fs::remove_dir_all(&dir).unwrap();
+}
