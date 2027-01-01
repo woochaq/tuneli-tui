@@ -154,8 +154,15 @@ fn draw_main_body(f: &mut Frame, app: &mut App, area: Rect) {
         .borders(Borders::ALL)
         .border_style(logs_border_style);
     
-    let mut iter_lines: Vec<Line> = Vec::new();
-    for msg in &app.log_lines {
+    // Only build the visible lines: this runs on every frame, so its cost must
+    // not depend on how much history has accumulated.
+    let log_height = right_chunks[1].height.saturating_sub(2) as usize; // subtract borders
+    let first_visible = app.log_lines.len()
+        .saturating_sub(log_height)
+        .saturating_sub(app.log_scroll_offset as usize);
+
+    let mut iter_lines: Vec<Line> = Vec::with_capacity(log_height);
+    for msg in app.log_lines.iter().skip(first_visible).take(log_height) {
         let span = if msg.starts_with("[ERROR]") {
             Span::styled(msg, Style::default().fg(Color::Red).add_modifier(Modifier::BOLD))
         } else if msg.starts_with("[cmd]") {
@@ -170,20 +177,9 @@ fn draw_main_body(f: &mut Frame, app: &mut App, area: Rect) {
         iter_lines.push(Line::from(vec![span]));
     }
 
-    let log_height = right_chunks[1].height.saturating_sub(2); // subtract borders
-    let total_lines = iter_lines.len() as u16;
-    let base_scroll = if total_lines > log_height {
-        total_lines - log_height
-    } else {
-        0
-    };
-    
-    let final_scroll = base_scroll.saturating_sub(app.log_scroll_offset);
-
     let log_text = Paragraph::new(iter_lines)
         .block(log_area)
-        .wrap(ratatui::widgets::Wrap { trim: true })
-        .scroll((final_scroll, 0));
+        .wrap(ratatui::widgets::Wrap { trim: true });
     f.render_widget(log_text, right_chunks[1]);
 }
 

@@ -181,3 +181,42 @@ fn test_format_speed_edge_cases() {
     assert_eq!(format_speed(-100.0), "-100.0 B/s"); // Technically possible if diff is negative though it shouldn't be
     assert_eq!(format_speed(1073741824.0), "1024.0 MB/s"); // 1 GB/s is just represented as MB/s in our current logic
 }
+
+async fn draw_logs(count: usize, scroll_offset: u16) -> String {
+    let mut app = crate::ui::app::App::new().await;
+    app.log_lines = (0..count).map(|i| format!("[ping] line-{i}.")).collect();
+    app.log_scroll_offset = scroll_offset;
+
+    let mut terminal = ratatui::Terminal::new(ratatui::backend::TestBackend::new(120, 40)).unwrap();
+    terminal.draw(|f| crate::ui::layout::draw(f, &mut app)).unwrap();
+    terminal.backend().to_string()
+}
+
+#[tokio::test]
+async fn test_logs_show_newest_lines_and_scroll_back() {
+    let screen = draw_logs(200, 0).await;
+    assert!(screen.contains("line-199."));
+    assert!(!screen.contains("line-100."));
+
+    let screen = draw_logs(200, 50).await;
+    assert!(screen.contains("line-149."));
+    assert!(!screen.contains("line-150."));
+
+    // Scrolling past the beginning stops at the oldest line
+    let screen = draw_logs(200, 199).await;
+    assert!(screen.contains("line-0."));
+}
+
+#[tokio::test]
+async fn test_trim_logs_keeps_newest_lines() {
+    use crate::ui::app::{App, MAX_LOG_LINES};
+
+    let mut app = App::new().await;
+    app.log_lines = (0..MAX_LOG_LINES + 5).map(|i| i.to_string()).collect();
+    app.trim_logs();
+    assert_eq!(app.log_lines.len(), MAX_LOG_LINES);
+    assert_eq!(app.log_lines[0], "5");
+
+    app.trim_logs(); // No-op at the limit
+    assert_eq!(app.log_lines.len(), MAX_LOG_LINES);
+}

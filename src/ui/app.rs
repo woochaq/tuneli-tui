@@ -15,6 +15,9 @@ use std::io::{stdout, Result};
 
 
 
+/// Maximum number of log lines kept in memory; the oldest are dropped first.
+pub const MAX_LOG_LINES: usize = 1000;
+
 /// Returns true if the process is running with effective UID 0 (root/sudo).
 fn is_running_as_root() -> bool {
     std::process::Command::new("id")
@@ -111,6 +114,12 @@ impl App {
         
         app.refresh_profiles().await;
         app
+    }
+
+    /// Drops the oldest log lines so a long-running session stays bounded.
+    pub fn trim_logs(&mut self) {
+        let excess = self.log_lines.len().saturating_sub(MAX_LOG_LINES);
+        self.log_lines.drain(..excess);
     }
 
     pub async fn refresh_profiles(&mut self) {
@@ -345,6 +354,8 @@ impl App {
                         }
                     }
             }
+
+            self.trim_logs();
 
             terminal.draw(|f| {
                 crate::ui::layout::draw(f, self);
